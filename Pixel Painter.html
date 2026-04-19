@@ -1,0 +1,467 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Pixel Painter</title>
+
+<style>
+body { font-family: Arial; text-align: center; }
+
+#grid {
+  display: grid;
+  margin: 20px auto;
+  justify-content: center;
+}
+
+.pixel {
+  width: 10px;
+  height: 10px;
+  border: 1px solid #eee;
+  cursor: pointer;
+}
+
+#saveList {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+
+.saveItem {
+  padding: 5px 10px;
+  border: 1px solid #aaa;
+  cursor: pointer;
+  background: #f5f5f5;
+}
+
+.saveItem:hover {
+  background: #ddd;
+}
+
+#stats, #updateLog {
+  margin: 10px auto;
+  width: 350px;
+  text-align: left;
+  border: 1px solid #ccc;
+  padding: 10px;
+  background: #fafafa;
+}
+#sidePanel {
+  position: fixed;
+  right: 0;
+  top: 0;
+  width: 240px;
+  height: 100vh;
+  overflow-y: auto;
+  background: #fff;
+  border-left: 1px solid #ccc;
+  padding: 10px;
+  text-align: left;
+  z-index: 999;
+}
+#offlineCorner {
+  position: fixed;
+  bottom: 10px;
+  left: 10px;
+  width: 260px;
+  padding: 10px;
+  background: #fff;
+  border: 1px solid #ccc;
+  font-size: 13px;
+  text-align: left;
+  z-index: 1000;
+  box-shadow: 0 0 5px rgba(0,0,0,0.1);
+}
+#brushCursor {
+  position: fixed;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+  z-index: 9999;
+  transform: translate(-50%, -50%);
+  display: none;
+}
+</style>
+
+</head>
+<body>
+
+<h1>Pixel Painter <span style="font-size:15px;color:#888;">1.6</span></h1>
+
+<!-- TOOLBAR -->
+<div id="toolbar">
+<input type="text" id="imgUrl" placeholder="Image URL">
+<button onclick="loadImage()">Load Image</button>
+<button onclick="saveProgress()">Save</button>
+<button onclick="judgePainting()">AI Judge</button>
+<p id="judgeResult"></p>
+<button onclick="toggleBrush()">Toggle Brush</button>
+<button onclick="loadRandomImage()">Random Image</button>
+</div>
+<div id="sidePanel">
+  <h3>How to Play</h3>
+
+  <p>🖼 Search up whatever image you want to pixelate and go to the source, then right click and copy the image adress and control+v it into the image adress area but <b>DON'T USE A GOOGLE IMAGE STRAIGHT FROM GOOGLE IMAGE SECTION!!!</b></p>
+  <p>✅ Scroll down and you'll see a rectangle with little squares then you</p>
+  <p>🎨 Click on tiles to fill in</p>
+  <p>🧠 Use the AI Judge to score your work</p>
+  <p>🧽 Eraser mode removes the colors</p>
+  <p>💾 Save your progress anytime with the save button</p>
+  <p>🎨Use the custom apint option for your imagination and chosse your own color</p>
+
+  <hr>
+
+  <p><b>Modes:</b></p>
+  <p>Image Paint = match target image</p>
+  <p>Custom Paint = free drawing</p>
+
+</div>
+<div id="offlineCorner">
+  <b>Offline Corner</b>
+  <p>
+    Sooooooo if you want me to add cool polls for you to vote, I can!
+  </p>
+</div>
+
+<script>
+let brushEnabled = true;
+let brushColor = "#000000";
+let targetColors = [];
+let currentState = [];
+let width = 0;
+let height = 0;
+let currentSaveName = "default";
+
+let paintMode = false;
+let eraserMode = false;
+
+// ---------------- AI JUDGE ----------------
+function judgePainting() {
+  if (!targetColors.length || !currentState.length) {
+    document.getElementById("judgeResult").innerText = "No painting to judge.";
+    return;
+  }
+
+  let score = 0;
+
+  for (let i = 0; i < targetColors.length; i++) {
+    const t = targetColors[i];
+    const c = currentState[i];
+    if (!t || !c) continue;
+
+    const tr = parseInt(t.split('(')[1]);
+    const tg = parseInt(t.split(',')[1]);
+    const tb = parseInt(t.split(',')[2]);
+
+    let cr, cg, cb;
+
+    if (c.startsWith("#")) {
+      cr = parseInt(c.substr(1,2), 16);
+      cg = parseInt(c.substr(3,2), 16);
+      cb = parseInt(c.substr(5,2), 16);
+    } else {
+      cr = parseInt(c.split('(')[1]);
+      cg = parseInt(c.split(',')[1]);
+      cb = parseInt(c.split(',')[2]);
+    }
+
+    const diff = Math.sqrt((tr-cr)**2 + (tg-cg)**2 + (tb-cb)**2);
+    score += 1 - (diff / 441.67);
+  }
+
+  let finalScore = ((score / targetColors.length) * 100).toFixed(1);
+  document.getElementById("judgeResult").innerText = `AI Score: ${finalScore}/100`;
+}
+
+// ---------------- IMAGE ----------------
+function loadImage() {
+  let url = document.getElementById('imgUrl').value;
+
+  const img = new Image();
+  img.crossOrigin = "Anonymous"; // important fix
+
+  document.getElementById('status').innerText = "Loading...";
+
+  img.onload = function() {
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    const scale = Math.min(Math.sqrt(2500 / (img.width * img.height)), 1);
+    width = Math.floor(img.width * scale);
+    height = Math.floor(img.height * scale);
+
+    canvas.width = width;
+    canvas.height = height;
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const data = ctx.getImageData(0, 0, width, height).data;
+    targetColors = [];
+
+    for (let i = 0; i < data.length; i += 4) {
+      targetColors.push(`rgb(${data[i]},${data[i+1]},${data[i+2]})`);
+    }
+
+    currentSaveName = "save_" + Date.now();
+
+    loadProgress();
+    initGrid();
+    renderSaveList();
+    updateStats();
+
+    document.getElementById('status').innerText = `Grid: ${width} x ${height}`;
+  };
+
+  img.onerror = function() {
+    document.getElementById('status').innerText = "❌ Failed to load image";
+  };
+
+  img.src = url;
+}
+
+// ---------------- TOOLS ----------------
+function enablePaintMode() {
+  paintMode = true;
+  eraserMode = false;
+}
+
+function disablePaintMode() {
+  paintMode = false;
+  eraserMode = false;
+}
+
+function enableEraser() {
+  eraserMode = true;
+  paintMode = false;
+}
+
+// ---------------- GRID ----------------
+function initGrid() {
+  const grid = document.getElementById('grid');
+  grid.innerHTML = '';
+  grid.style.gridTemplateColumns = `repeat(${width}, 10px)`;
+
+  for (let i = 0; i < width * height; i++) {
+    const div = document.createElement('div');
+    div.className = 'pixel';
+    div.style.background = currentState[i];
+
+    div.onclick = () => {
+      let color = "#ffffff";
+
+      if (eraserMode) color = "#ffffff";
+      else if (paintMode) color = document.getElementById("customColor").value;
+      else color = targetColors[i];
+
+      currentState[i] = color;
+      div.style.background = color;
+
+      saveProgress();
+      updateStats();
+    };
+
+    grid.appendChild(div);
+  }
+}
+
+// ---------------- SAVES ----------------
+function saveProgress() {
+  let saves = JSON.parse(localStorage.getItem('saves')) || {};
+
+  saves[currentSaveName] = {
+    state: currentState,
+    width,
+    height,
+    target: targetColors
+  };
+
+  localStorage.setItem('saves', JSON.stringify(saves));
+  renderSaveList();
+}
+
+function loadSave(name) {
+  let saves = JSON.parse(localStorage.getItem('saves')) || {};
+  if (!saves[name]) return;
+
+  currentSaveName = name;
+
+  const save = saves[name];
+  width = save.width;
+  height = save.height;
+  currentState = save.state;
+  targetColors = save.target;
+
+  initGrid();
+  updateStats();
+}
+
+function deleteSave(name) {
+  let saves = JSON.parse(localStorage.getItem('saves')) || {};
+  delete saves[name];
+  localStorage.setItem('saves', JSON.stringify(saves));
+  renderSaveList();
+}
+
+function renameSave(oldName) {
+  let newName = prompt("Rename save:", oldName);
+  if (!newName || newName === oldName) return;
+
+  let saves = JSON.parse(localStorage.getItem('saves')) || {};
+
+  if (saves[newName]) {
+    alert("Name exists!");
+    return;
+  }
+
+  saves[newName] = saves[oldName];
+  delete saves[oldName];
+
+  localStorage.setItem('saves', JSON.stringify(saves));
+
+  if (currentSaveName === oldName) currentSaveName = newName;
+
+  renderSaveList();
+}
+
+// ---------------- SAVE LIST UI ----------------
+function renderSaveList() {
+  let saves = JSON.parse(localStorage.getItem('saves')) || {};
+  let list = document.getElementById("saveList");
+
+  list.innerHTML = "";
+
+  Object.keys(saves).forEach(name => {
+    let div = document.createElement("div");
+    div.className = "saveItem";
+
+    div.innerHTML = `
+      <b>${name}</b><br>
+      <button onclick="loadSave('${name}')">Load</button>
+      <button onclick="renameSave('${name}')">Rename</button>
+      <button onclick="deleteSave('${name}')">Delete</button>
+    `;
+
+    list.appendChild(div);
+  });
+}
+
+// ---------------- PROGRESS ----------------
+function loadProgress() {
+  let saves = JSON.parse(localStorage.getItem('saves')) || {};
+
+  if (saves[currentSaveName]) {
+    currentState = saves[currentSaveName].state;
+  } else {
+    currentState = Array(width * height).fill('#ffffff');
+  }
+}
+
+function updateStats() {
+  let total = width * height;
+  let painted = currentState.filter(c => c !== "#ffffff").length;
+
+  document.getElementById("statText").innerHTML = `
+    Save: ${currentSaveName}<br>
+    Painted: ${painted} / ${total}
+  `;
+}
+
+// ---------------- INIT ----------------
+window.onload = () => {
+  renderSaveList();
+};
+const brushCursor = document.getElementById("brushCursor");
+
+document.addEventListener("mousemove", (e) => {
+  if (!brushEnabled) return;
+
+  const brush = document.getElementById("brushCursor");
+  brush.style.left = e.clientX + "px";
+  brush.style.top = e.clientY + "px";
+  brush.style.display = "block";
+});
+
+// brush style system
+function updateBrushStyle() {
+  let type = "black";
+
+  if (eraserMode) type = "grey";
+  else if (paintMode) {
+    const c = document.getElementById("customColor").value;
+
+    if (c === "#ffd700") type = "gold";
+    else if (c === "#c0c0c0") type = "silver";
+    else if (c === "#cd7f32") type = "bronze";
+    else type = "color";
+  }
+
+  switch (type) {
+    case "gold":
+      brushCursor.style.filter = "sepia(1) saturate(5) hue-rotate(10deg)";
+      break;
+    case "silver":
+      brushCursor.style.filter = "grayscale(1) brightness(1.5)";
+      break;
+    case "bronze":
+      brushCursor.style.filter = "sepia(1) saturate(3) brightness(0.9)";
+      break;
+    case "grey":
+      brushCursor.style.filter = "grayscale(1)";
+      break;
+    default:
+      brushCursor.style.filter = "none";
+  }
+}
+
+setInterval(updateBrushStyle, 100);
+
+function toggleBrush() {
+  brushEnabled = !brushEnabled;
+  document.getElementById("brushCursor").style.display = brushEnabled ? "block" : "none";
+}
+
+function setBrushColor(color) {
+  brushColor = color;
+  document.getElementById("brushCursor").style.filter = "none";
+  document.getElementById("brushCursor").style.color = color;
+}
+</script>
+<!-- MODES -->
+<br>
+
+<h3>Tools</h3>
+
+<input type="color" id="customColor" value="#ff0000">
+
+<button onclick="enablePaintMode()">Enable Custom Paint</button>
+<button onclick="disablePaintMode()">Disable Custom Paint</button>
+<button onclick="enableEraser()">Eraser Mode</button>
+
+<p id="paintModeStatus">Mode: Image Paint</p>
+
+<p id="status"></p>
+
+
+<!-- STATS -->
+<div id="stats">
+<h3>Stats</h3>
+<div id="statText">No data yet</div>
+</div>
+
+<!-- SAVES -->
+<h3>Saves</h3>
+<div id="saveList"></div>
+
+<!-- grid -->
+
+<div id="grid"></div>
+<canvas id="canvas" style="display:none;"></canvas>
+
+<footer style="margin-top:20px; padding:10px; text-align:center; font-size:12px; color:#888;">
+  © 2026 Offlinegames co. All rights reserved.
+</footer>
+<div id="brushCursor">🖌️</div>
+
+</body>
+</html>
